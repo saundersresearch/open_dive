@@ -42,6 +42,11 @@ def main():
         help='Orientation to plot for --nifti_path. Can be "axial", "sagittal" or "coronal". Default is "axial".',
     )
     scalar_group.add_argument(
+        "--cmap",
+        default="gray",
+        help='Matplotlib or cmcrameri colormap to use for --nifti_path. Default is "gray".',
+    )
+    scalar_group.add_argument(
         "--value_range",
         type=float,
         nargs=2,
@@ -219,6 +224,7 @@ def main():
         headless=args.headless,
         value_range=args.value_range,
         opacity=args.opacity,
+        cmap=args.cmap,
         interpolation=args.interpolation,
         scalar_colorbar=args.scalar_colorbar,
         overlay_path=args.overlay_path,

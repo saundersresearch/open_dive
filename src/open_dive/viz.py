@@ -36,6 +36,7 @@ def plot_nifti(
     azimuth: float | None = None,
     elevation: float | None = None,
     value_range: tuple[float, float] | None = None,
+    cmap: str = "gray",
     opacity: float = 1.0,
     save_path: os.PathLike | None = None,
     headless: bool = False,
@@ -211,7 +212,7 @@ def plot_nifti(
             volume_idx=volume_idx,
             value_range=value_range,
             opacity=opacity,
-            cmap="gray",
+            cmap=cmap,
             **kwargs,
         )
         scene.add(slice_actor)
@@ -233,6 +234,7 @@ def plot_nifti(
 
     if scalar_colorbar:
         scalar_bar = _create_colorbar_actor(
+            cmap=cmap,
             value_range=value_range,
             colorbar_position=(0.8, 0.1),
             colorbar_height=0.5,
@@ -243,16 +245,16 @@ def plot_nifti(
     # Add tractography
     if tractography_path is not None:
         if tractography_cmap not in ["rgb_standard", "boys_standard"]:
-            cmap = plt.get_cmap(tractography_cmap)
+            tract_cmap = plt.get_cmap(tractography_cmap)
 
-            # Set to range
-            if tractography_values is not None:
-                norm = plt.Normalize(
-                    vmin=tractography_cmap_range[0], vmax=tractography_cmap_range[1]
-                )
-                colors = [cmap(norm(val)) for val in tractography_values]
-            else:
-                colors = [cmap(i) for i in range(len(tractography_path))]
+        # Set to range
+        if tractography_values is not None:
+            norm = plt.Normalize(
+                vmin=tractography_cmap_range[0], vmax=tractography_cmap_range[1]
+            )
+            colors = [tract_cmap(norm(val)) for val in tractography_values]
+        else:
+            colors = [tract_cmap(i) for i in range(len(tractography_path))]
 
             # Apply colorbar
             if tractography_colorbar:
@@ -261,7 +263,7 @@ def plot_nifti(
                     colorbar_position=(0.1, 0.1),
                     colorbar_height=0.5,
                     colorbar_width=0.1,
-                    cmap=cmap,
+                    cmap=tract_cmap,
                     labels=tractography_cbar_labels,
                 )
                 scene.add(tract_bar)
@@ -271,7 +273,7 @@ def plot_nifti(
             norm = plt.Normalize(
                 vmin=tractography_cmap_range[0], vmax=tractography_cmap_range[1]
             )
-            colors = [cmap(norm(val)) for val in tractography_values]
+            colors = [tract_cmap(norm(val)) for val in tractography_values]
         else:
             colors = tractography_cmap
 
@@ -405,6 +407,7 @@ def _create_nifti_actor(
     # nifti = nib.load(nifti_path)
     # nifti = nib.as_closest_canonical(nifti)
     nifti = nib.load(nifti_path)
+    data = nifti.get_fdata()
 
     if len(nifti.shape) == 4:
         if volume_idx is None:
@@ -412,17 +415,15 @@ def _create_nifti_actor(
                 "Input is a 4D image but no volume index specified. "
                 "Please provide a volume_idx parameter to select which 3D volume to display."
             )
-        if not 0 <= volume_idx < nifti.shape[3]:
+        if not 0 <= volume_idx < data.shape[3]:
             raise ValueError(
-                f"volume_idx {volume_idx} is out of bounds for image with {nifti.shape[3]} volumes"
+                f"volume_idx {volume_idx} is out of bounds for image with {data.shape[3]} volumes"
             )
-        data = nifti.dataobj[..., volume_idx]
-    elif len(nifti.shape) != 3:
+        data = data[..., volume_idx]
+    elif len(data.shape) != 3:
         raise ValueError(
-            f"Expected 3D or 4D image, but got image with {len(nifti.shape)} dimensions"
+            f"Expected 3D or 4D image, but got image with {len(data.shape)} dimensions"
         )
-    else:
-        data = nifti.get_fdata()
 
     # Get the data and affine
     affine = nifti.affine
@@ -472,7 +473,7 @@ def _create_colorbar_actor(
     colorbar_position: tuple[float, float] = (0.8, 0.1),
     colorbar_height: float = 0.5,
     colorbar_width: float = 0.1,
-    cmap: Colormap | None = None,
+    cmap: Colormap | str | None = None,
     labels: bool = True,
 ) -> vtk.vtkScalarBarActor:
     """Create a colorbar actor for the scene."""
@@ -481,6 +482,9 @@ def _create_colorbar_actor(
     lut = vtk.vtkLookupTable()
     lut.SetNumberOfTableValues(256)  # Full grayscale (256 levels)
     lut.Build()  # Initialize the LUT
+
+    if isinstance(cmap, str):
+        cmap = plt.get_cmap(cmap)
 
     if cmap is None:
         grayscale_cmap = plt.get_cmap("gray")
@@ -506,6 +510,9 @@ def _create_colorbar_actor(
     colorbar.SetPosition(*colorbar_position)  # Position of the colorbar
     colorbar.SetHeight(colorbar_height)  # Adjust height (increase size)
     colorbar.SetWidth(colorbar_width)  # Adjust width (increase size)
+    label_prop = colorbar.GetLabelTextProperty()
+    label_prop.ItalicOff()
+    label_prop.SetFontFamilyToArial()
 
     if not labels:
         colorbar.SetLabelFormat("")
@@ -528,53 +535,13 @@ def _create_tractography_actor(
         if len(tractography_opacity) == 1
         else tractography_opacity
     )
-    if colors in ["rgb_standard", "boys_standard"]:
-        for i, tract_file in enumerate(tractography_path):
-            streamlines_nifti = nib.streamlines.load(tract_file)
-            streamlines = streamlines_nifti.streamlines
-
-            if tractography_color_by_endpoints:
-                streamlines_colors = line_colors(streamlines, cmap=colors)
-            else:
-                # Color each point in streamlines based on orientation
-                streamlines_diff = [
-                    np.diff(streamline, axis=0, prepend=streamline[0:1, :])
-                    for streamline in streamlines
-                ]
-                streamlines_diff = [
-                    diff / (1e-8 + np.linalg.norm(diff, axis=1, keepdims=True))
-                    for diff in streamlines_diff
-                ]
-                if colors == "rgb_standard":
-                    streamlines_colors = [
-                        orient2rgb(streamline_diff)
-                        for streamline_diff in streamlines_diff
-                    ]
-                elif colors == "boys_standard":
-                    streamlines_colors = [
-                        boys2rgb(streamline_diff)
-                        for streamline_diff in streamlines_diff
-                    ]
-                streamlines_colors = np.concatenate(streamlines_colors, axis=0)
-
-            stream_actor = actor.line(
-                streamlines,
-                colors=streamlines_colors,
-                linewidth=0.2,
-                opacity=tractography_opacity[i],
-            )
-            stream_actors.append(stream_actor)
-    else:
-        for i, (tract_file, color) in enumerate(zip(tractography_path, colors)):
-            streamlines_nifti = nib.streamlines.load(tract_file)
-            streamlines = streamlines_nifti.streamlines
-            stream_actor = actor.line(
-                streamlines,
-                colors=color,
-                linewidth=0.2,
-                opacity=tractography_opacity[i],
-            )
-            stream_actors.append(stream_actor)
+    for i, (tract_file, color) in enumerate(zip(tractography_path, colors)):
+        streamlines_nifti = nib.streamlines.load(tract_file)
+        streamlines = streamlines_nifti.streamlines
+        stream_actor = actor.line(
+            streamlines, colors=color, linewidth=0.2, opacity=tractography_opacity[i]
+        )
+        stream_actors.append(stream_actor)
     return stream_actors
 
 
@@ -717,8 +684,22 @@ def _set_camera(
         camera_up = sphere2cart(camera_up_r, camera_up_theta, camera_up_phi)
 
         # Scale to 1.5*max dimension and shift to middle of array
-        camera_pos = np.array(camera_pos) * 1.5 * max(scene_bound_data_shape) + focus
-        camera_focal = np.array(camera_focal) + focus
+        camera_pos = np.array(camera_pos) * 1.5 * max(
+            scene_bound_data_shape
+        ) + np.array(
+            [
+                scene_bound_data_shape[0] // 2,
+                scene_bound_data_shape[1] // 2,
+                scene_bound_data_shape[2] // 2,
+            ]
+        )
+        camera_focal = np.array(camera_focal) + np.array(
+            [
+                scene_bound_data_shape[0] // 2,
+                scene_bound_data_shape[1] // 2,
+                scene_bound_data_shape[2] // 2,
+            ]
+        )
 
         # Apply affine to translate into world coordinates
         camera_pos = apply_affine(scene_bound_affine, camera_pos)
